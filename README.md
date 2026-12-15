@@ -2,11 +2,28 @@
 
 A local-first personal Jira ticket dashboard that wraps Atlassian's `twg` CLI to aggregate tickets across all boards, projects, sprints, and releases into one unified browser UI.
 
+## Screenshots
+
+### Focus Queue
+Your prioritized ticket list split into actionable sections — In Progress / Blocked, Up Next, and Backlog.
+
+![Focus Queue](docs/images/focus-queue.png)
+
+### Watching View
+Tickets you reported or are watching, grouped by assignee.
+
+![Watching View](docs/images/watching-view.png)
+
+### Filter Ribbon
+Quick-access filter pills for User, Assignee, Project, Release, Sprint, Priority, and Status.
+
+![Filter Ribbon](docs/images/filter-ribbon.png)
+
 ## Prerequisites
 
 - **Python 3.12+** with [`uv`](https://docs.astral.sh/uv/) installed
 - **Node.js 20+** with `npm`
-- **`twg` CLI** installed and authenticated (`twg auth status` should show `ok: true`)
+- **`twg` CLI** installed and authenticated (`twg auth profile list` should show a valid profile)
 
 ## Quick Start
 
@@ -71,7 +88,7 @@ make sync         # Trigger a manual twg sync via API
 
 1. **Sync**: Twig Board calls `twg jira workitem query` with targeted JQL queries to fetch your assigned, watched, and recently completed tickets.
 2. **Cache**: Results are normalized and stored in a local SQLite database for instant access.
-3. **Display**: The React dashboard groups tickets by focus queue, release, project, or standup view with real-time filtering.
+3. **Display**: The React dashboard offers multiple views — Focus Queue, Kanban Board, By Release, By Project, Watching, and Standup — with real-time filtering.
 4. **Transition**: Quick status transitions are executed via `twg jira workitem transition` directly from the UI.
 
 All data stays local. No Jira OAuth or API tokens needed — just the authenticated `twg` CLI.
