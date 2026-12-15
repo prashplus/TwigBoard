@@ -14,7 +14,10 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => json<HealthStatus>('/health'),
 
-  sync: () => json<SyncStats>('/sync', { method: 'POST' }),
+  sync: (user?: string) => {
+    const qs = user ? '?' + new URLSearchParams({ user }).toString() : '';
+    return json<SyncStats>(`/sync${qs}`, { method: 'POST' });
+  },
 
   tickets: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';

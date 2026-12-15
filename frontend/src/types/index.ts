@@ -16,6 +16,7 @@ export interface Ticket {
   updated_at: string | null;
   browse_url: string;
   bucket: string;
+  synced_for: string;
 }
 
 export interface HealthStatus {
@@ -43,6 +44,8 @@ export interface Filters {
   sprints: { name: string; state: string }[];
   statuses: string[];
   priorities: string[];
+  users: string[];
+  synced_for_users: string[];
 }
 
-export type TabId = 'focus' | 'release' | 'project' | 'watching' | 'standup';
+export type TabId = 'focus' | 'kanban' | 'release' | 'project' | 'watching' | 'standup';

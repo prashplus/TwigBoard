@@ -167,7 +167,8 @@ async def transition_ticket(
     target_status: str = Query(...),
     session: AsyncSession = Depends(get_session),
 ):
-    ticket = await session.get(Ticket, key)
+    result = await session.exec(select(Ticket).where(Ticket.key == key))
+    ticket = result.first()
     if not ticket:
         raise HTTPException(404, f"Ticket {key} not found in local cache")
 
@@ -184,8 +185,8 @@ async def transition_ticket(
 
     result = await run_twg(
         "jira", "workitem", "transition",
-        "--workitem", key,
-        "--status", target_status,
+        "--id", key,
+        "--transition-id", target_status,
     )
     if not result.ok:
         raise HTTPException(502, f"twg transition failed: {result.error}")

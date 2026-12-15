@@ -16,6 +16,9 @@ from app.services.twg_mock import get_mock_assigned, get_mock_watching, get_mock
 
 USER_PLACEHOLDER = "currentUser()"
 
+# Extra REST fields to request via --fields so fixVersions/duedate come back
+QUERY_FIELDS = "summary,status,issuetype,priority,assignee,reporter,project,fixVersions,duedate,updated,labels"
+
 
 def _jql_for_user(user: str | None) -> tuple[str, str, str]:
     """Return (assigned_jql, watching_jql, recent_done_jql) for a target user."""
@@ -35,23 +38,20 @@ def _jql_for_user(user: str | None) -> tuple[str, str, str]:
     )
     return assigned, watching, recent_done
 
-SITE_BASE_URL = ""  # Populated from twg_site setting or discovered
-
-
-def _detect_site_url() -> str:
-    if settings.twg_site:
-        site = settings.twg_site
-        if not site.startswith("http"):
-            site = f"https://{site}"
-        return site.rstrip("/")
-    return ""
-
 
 def _normalize_issue(raw: dict, bucket: str, synced_for: str = "currentUser") -> Ticket:
-    """Convert a Jira issue JSON envelope into our Ticket model."""
+    """Convert a twg Jira issue (v2 flat or REST --fields shape) into our Ticket model.
+
+    twg v2 query responses come in two shapes:
+      - Default (no --fields): flat top-level keys like issueType, url, etc.
+      - With --fields: REST-style flat keys like issuetype, fixVersions, etc.
+    Both put fields at the top level (no "fields" wrapper).  We also handle the
+    legacy Jira REST shape where everything is under raw["fields"] for the mock
+    data used in tests.
+    """
+    # Support legacy {"fields": {...}} shape (mock data) or flat twg v2 shape
     fields = raw.get("fields", raw)
 
-    # Handle different response shapes
     key = raw.get("key", "")
 
     project = fields.get("project", {}) or {}
@@ -68,6 +68,8 @@ def _normalize_issue(raw: dict, bucket: str, synced_for: str = "currentUser") ->
     fix_versions_raw = fields.get("fixVersions", []) or []
     fix_versions = [v.get("name", "") for v in fix_versions_raw if v.get("name")]
 
+    # Sprint is not available via standard Jira REST fields in this instance;
+    # keep the field for future use but default gracefully.
     sprint_obj = fields.get("sprint", None)
     sprint_name = ""
     sprint_state = "none"
@@ -75,15 +77,22 @@ def _normalize_issue(raw: dict, bucket: str, synced_for: str = "currentUser") ->
         sprint_name = sprint_obj.get("name", "")
         sprint_state = sprint_obj.get("state", "none")
 
-    site_url = _detect_site_url()
-    browse_url = f"{site_url}/browse/{key}" if site_url and key else ""
+    # twg v2 returns "url" directly; fall back to constructing it
+    browse_url = fields.get("url", "") or raw.get("url", "")
+
+    # issueType (camelCase in default query) vs issuetype (lowercase in --fields / get)
+    issuetype_obj = fields.get("issueType") or fields.get("issuetype") or {}
+    if isinstance(issuetype_obj, dict):
+        issue_type_name = issuetype_obj.get("name", "")
+    else:
+        issue_type_name = ""
 
     return Ticket(
         key=key,
         project_key=project_key,
         project_name=project_name,
-        summary=fields.get("summary", ""),
-        issue_type=(fields.get("issuetype", {}) or {}).get("name", ""),
+        summary=fields.get("summary", raw.get("summary", "")),
+        issue_type=issue_type_name,
         status=status_obj.get("name", ""),
         status_category=status_cat_obj.get("name", ""),
         priority=priority_obj.get("name", ""),
@@ -100,6 +109,28 @@ def _normalize_issue(raw: dict, bucket: str, synced_for: str = "currentUser") ->
     )
 
 
+def _extract_issues(data: Any) -> list[dict]:
+    """Extract the issues list from a twg v2 response envelope.
+
+    twg wraps results as: {"apiVersion":"v2", "data":{"issues":[...]}}
+    The runner parses the whole JSON, so result.data is that full dict.
+    """
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        # v2 envelope: data.data.issues
+        inner = data.get("data", data)
+        if isinstance(inner, dict):
+            issues = inner.get("issues", [])
+            if isinstance(issues, list):
+                return issues
+        # Maybe data itself is the list
+        issues = data.get("issues", [])
+        if isinstance(issues, list):
+            return issues
+    return []
+
+
 async def _fetch_bucket(jql: str, bucket: str, synced_for: str = "currentUser") -> tuple[list[Ticket], str | None]:
     """Query twg for a JQL bucket. Returns (tickets, error_or_none)."""
     if settings.twg_mock:
@@ -111,11 +142,15 @@ async def _fetch_bucket(jql: str, bucket: str, synced_for: str = "currentUser") 
         raw_issues = mock_map.get(bucket, lambda: [])()
         return [_normalize_issue(i, bucket, synced_for) for i in raw_issues], None
 
-    result = await run_twg("jira", "workitem", "query", "--jql", jql)
+    result = await run_twg(
+        "jira", "workitem", "query",
+        "--jql", jql,
+        "--fields", QUERY_FIELDS,
+    )
     if not result.ok:
         return [], result.error
 
-    issues = result.data if isinstance(result.data, list) else result.data.get("issues", []) if isinstance(result.data, dict) else []
+    issues = _extract_issues(result.data)
     return [_normalize_issue(i, bucket, synced_for) for i in issues], None
 
 
@@ -155,9 +190,14 @@ async def sync_all(session: AsyncSession, user: str | None = None) -> dict:
     added = 0
     updated = 0
     for ticket in all_tickets:
-        existing = await session.get(Ticket, ticket.key)
+        existing_result = await session.exec(
+            select(Ticket).where(Ticket.key == ticket.key, Ticket.synced_for == synced_for)
+        )
+        existing = existing_result.first()
         if existing:
-            for field_name in ticket.model_fields:
+            for field_name in Ticket.model_fields:
+                if field_name == "id":
+                    continue
                 setattr(existing, field_name, getattr(ticket, field_name))
             session.add(existing)
             updated += 1
@@ -165,11 +205,14 @@ async def sync_all(session: AsyncSession, user: str | None = None) -> dict:
             session.add(ticket)
             added += 1
 
-    # Remove tickets that are no longer returned
+    # Remove tickets that are no longer returned (scoped to this synced_for user)
     removed_keys = existing_keys - new_keys
     removed = 0
     for key in removed_keys:
-        old = await session.get(Ticket, key)
+        old_result = await session.exec(
+            select(Ticket).where(Ticket.key == key, Ticket.synced_for == synced_for)
+        )
+        old = old_result.first()
         if old:
             await session.delete(old)
             removed += 1

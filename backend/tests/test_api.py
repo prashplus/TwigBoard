@@ -80,7 +80,10 @@ async def test_filters(client: AsyncClient):
     assert "sprints" in data
     assert "statuses" in data
     assert "priorities" in data
+    assert "users" in data
+    assert "synced_for_users" in data
     assert len(data["projects"]) > 0
+    assert len(data["users"]) > 0
 
 
 @pytest.mark.asyncio
@@ -116,3 +119,63 @@ async def test_unscheduled_filter(client: AsyncClient):
     for t in tickets:
         assert t["fix_versions"] == []
         assert t["sprint_name"] == ""
+
+
+@pytest.mark.asyncio
+async def test_tickets_filter_assignee(client: AsyncClient):
+    await client.post("/api/sync")
+
+    resp = await client.get("/api/tickets", params={"assignee": "Current User"})
+    assert resp.status_code == 200
+    tickets = resp.json()
+    assert len(tickets) > 0
+    assert all(t["assignee"] == "Current User" for t in tickets)
+
+
+@pytest.mark.asyncio
+async def test_tickets_filter_synced_for(client: AsyncClient):
+    await client.post("/api/sync")
+
+    # Default sync uses "currentUser"
+    resp = await client.get("/api/tickets", params={"synced_for": "currentUser"})
+    assert resp.status_code == 200
+    tickets = resp.json()
+    assert len(tickets) > 0
+    assert all(t["synced_for"] == "currentUser" for t in tickets)
+
+    # Non-existent user returns empty
+    resp2 = await client.get("/api/tickets", params={"synced_for": "nobody"})
+    assert resp2.status_code == 200
+    assert resp2.json() == []
+
+
+@pytest.mark.asyncio
+async def test_sync_with_user_param(client: AsyncClient):
+    # Sync for a specific user
+    resp = await client.post("/api/sync", params={"user": "alice@example.com"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] > 0
+
+    # Tickets are tagged with the target user
+    resp2 = await client.get("/api/tickets", params={"synced_for": "alice@example.com"})
+    assert resp2.status_code == 200
+    tickets = resp2.json()
+    assert len(tickets) > 0
+    assert all(t["synced_for"] == "alice@example.com" for t in tickets)
+
+
+@pytest.mark.asyncio
+async def test_sync_user_does_not_clobber_default(client: AsyncClient):
+    # Sync default (currentUser)
+    await client.post("/api/sync")
+    resp1 = await client.get("/api/tickets", params={"synced_for": "currentUser"})
+    default_count = len(resp1.json())
+    assert default_count > 0
+
+    # Sync for another user
+    await client.post("/api/sync", params={"user": "bob@example.com"})
+
+    # Default user tickets are still there
+    resp2 = await client.get("/api/tickets", params={"synced_for": "currentUser"})
+    assert len(resp2.json()) == default_count

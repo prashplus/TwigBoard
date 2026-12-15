@@ -41,10 +41,10 @@ export function useTickets() {
     }
   }, []);
 
-  const sync = useCallback(async (): Promise<SyncStats | null> => {
+  const sync = useCallback(async (user?: string): Promise<SyncStats | null> => {
     setSyncing(true);
     try {
-      const stats = await api.sync();
+      const stats = await api.sync(user);
       await Promise.all([fetchTickets(), fetchFilters(), fetchHealth()]);
       return stats;
     } catch (e) {

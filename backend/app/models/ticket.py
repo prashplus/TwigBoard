@@ -5,13 +5,16 @@ from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel
+from sqlalchemy import UniqueConstraint
 from sqlmodel import SQLModel, Field
 
 
 class Ticket(SQLModel, table=True):
     __tablename__ = "tickets"
+    __table_args__ = (UniqueConstraint("key", "synced_for", name="uq_ticket_user"),)
 
-    key: str = Field(primary_key=True, index=True)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    key: str = Field(index=True)
     project_key: str = Field(index=True)
     project_name: str = ""
     summary: str = ""
